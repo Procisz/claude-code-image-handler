@@ -1,7 +1,8 @@
 import type { Elements, RenderElement } from 'claude-code'
 import type { ClipboardOffer, PreviewItem } from '../types'
 import type { RawImage } from './decode/types'
-import { PICTURE_ROWS, TILE_BORDER, TILE_GAP, pictureBox, spinnerCells, tileInnerWidth, tilesPerRow } from './layout'
+import { LIST_GAP, TILE_BORDER, TILE_GAP, fitBand, pictureBox, spinnerCells } from './layout'
+import type { ListFit, TileFit } from './layout'
 import { wrapName } from './names'
 
 export type Thumb = {
@@ -15,6 +16,7 @@ export type BandOptions = {
   thumbs: ReadonlyMap<string, Thumb>
   frame: number
   bodyColumns: number
+  maxRows: number
   pictures: boolean
   offer: ClipboardOffer | null
   onRemove: (id: string) => void
@@ -27,14 +29,84 @@ export const CLIPBOARD_ID = 'clipboard'
 export const CLIPBOARD_LABEL = 'Clipboard picture'
 export const HINT = 'ctrl+x tab: focus previews, Tab: next, Enter: press, Esc: back'
 
-function tileBody(options: BandOptions, item: PreviewItem): RenderElement {
+type ButtonSpec = {
+  key: string
+  label: string
+  text: string
+  variant?: 'primary'
+  onPress: () => void
+}
+
+type Entry = {
+  item: PreviewItem
+  action: ButtonSpec
+  remove: ButtonSpec
+}
+
+function entries(options: BandOptions): Entry[] {
+  const files = options.items.map(
+    (item): Entry => ({
+      item,
+      action: {
+        key: `open:${item.id}`,
+        label: `Open ${item.label}`,
+        text: 'open',
+        onPress: () => options.onOpen(item.id),
+      },
+      remove: {
+        key: `remove:${item.id}`,
+        label: `Remove ${item.label}`,
+        text: 'x',
+        onPress: () => options.onRemove(item.id),
+      },
+    }),
+  )
+  if (options.offer === null) return files
+  return [...files, clipboardEntry(options, options.offer)]
+}
+
+function clipboardEntry(options: BandOptions, offer: ClipboardOffer): Entry {
+  return {
+    item: { id: CLIPBOARD_ID, kind: 'path', label: CLIPBOARD_LABEL, ...offer },
+    action: {
+      key: `add:${CLIPBOARD_ID}`,
+      label: 'Add clipboard picture',
+      text: 'Add',
+      variant: 'primary',
+      onPress: options.onAdd,
+    },
+    remove: {
+      key: `dismiss:${CLIPBOARD_ID}`,
+      label: 'Dismiss clipboard picture',
+      text: 'x',
+      onPress: options.onDismiss,
+    },
+  }
+}
+
+function button(options: BandOptions, spec: ButtonSpec, plain: boolean): RenderElement {
+  const { Button } = options.elements
+  return (
+    <Button
+      key={spec.key}
+      label={spec.label}
+      variant={spec.variant}
+      plain={plain ? true : undefined}
+      onPress={spec.onPress}
+    >
+      {spec.text}
+    </Button>
+  )
+}
+
+function tileBody(options: BandOptions, item: PreviewItem, fit: TileFit): RenderElement {
   const { Box, Image, Raster, Text } = options.elements
   const thumb = options.thumbs.get(item.id)
   if (item.status === 'failed') {
     return <Text dimColor>No preview</Text>
   }
   if (item.status === 'ready' && thumb !== undefined) {
-    const { columns, rows } = pictureBox(item.width, item.height, tileInnerWidth(options.bodyColumns))
+    const { columns, rows } = pictureBox(item.width, item.height, fit.innerWidth, fit.pictureRows)
     return (
       <Image
         key={`picture:${item.id}`}
@@ -53,30 +125,42 @@ function tileBody(options: BandOptions, item: PreviewItem): RenderElement {
   )
 }
 
-function tile(options: BandOptions, item: PreviewItem, header: RenderElement): RenderElement {
+function tile(options: BandOptions, entry: Entry, fit: TileFit): RenderElement {
   const { Box, Text } = options.elements
-  const innerWidth = tileInnerWidth(options.bodyColumns)
+  const { item } = entry
+  const header = (
+    <Box justifyContent="space-between">
+      {button(options, entry.action, false)}
+      {button(options, entry.remove, false)}
+    </Box>
+  )
   const body = options.pictures
     ? [
         <Box
           key={`body:${item.id}`}
-          width={innerWidth}
-          height={PICTURE_ROWS}
+          width={fit.innerWidth}
+          height={fit.pictureRows}
           alignItems="center"
           justifyContent="center"
         >
-          {tileBody(options, item)}
+          {tileBody(options, item, fit)}
         </Box>,
       ]
     : []
-  const name = wrapName(item.label, innerWidth).map((line, index) => (
-    <Text key={`name:${item.id}:${index}`}>{line}</Text>
-  ))
+  const name = fit.wrapNames
+    ? wrapName(item.label, fit.innerWidth).map((line, index) => (
+        <Text key={`name:${item.id}:${index}`}>{line}</Text>
+      ))
+    : [
+        <Text key={`name:${item.id}:0`} wrap="truncate-middle">
+          {item.label}
+        </Text>,
+      ]
   return (
     <Box
       key={`tile:${item.id}`}
       flexDirection="column"
-      width={innerWidth + TILE_BORDER}
+      width={fit.innerWidth + TILE_BORDER}
       borderStyle="round"
       borderDimColor
     >
@@ -87,56 +171,59 @@ function tile(options: BandOptions, item: PreviewItem, header: RenderElement): R
   )
 }
 
-function itemTile(options: BandOptions, item: PreviewItem): RenderElement {
-  const { Box, Button } = options.elements
-  const header = (
-    <Box justifyContent="space-between">
-      <Button key={`open:${item.id}`} label={`Open ${item.label}`} onPress={() => options.onOpen(item.id)}>
-        open
-      </Button>
-      <Button key={`remove:${item.id}`} label={`Remove ${item.label}`} onPress={() => options.onRemove(item.id)}>
-        x
-      </Button>
+function listEntry(options: BandOptions, entry: Entry, fit: ListFit): RenderElement {
+  const { Box, Text } = options.elements
+  return (
+    <Box key={`entry:${entry.item.id}`} flexDirection="row" columnGap={1} width={fit.entryWidth}>
+      <Box flexGrow={1} flexShrink={1}>
+        <Text wrap="truncate-middle">{entry.item.label}</Text>
+      </Box>
+      {button(options, entry.action, true)}
+      {button(options, entry.remove, true)}
     </Box>
   )
-  return tile(options, item, header)
 }
 
-function clipboardTile(options: BandOptions, offer: ClipboardOffer): RenderElement {
-  const { Box, Button } = options.elements
-  const item: PreviewItem = { id: CLIPBOARD_ID, kind: 'path', label: CLIPBOARD_LABEL, ...offer }
-  const header = (
-    <Box justifyContent="space-between">
-      <Button key={`add:${CLIPBOARD_ID}`} label="Add clipboard picture" variant="primary" onPress={options.onAdd}>
-        Add
-      </Button>
-      <Button key={`dismiss:${CLIPBOARD_ID}`} label="Dismiss clipboard picture" onPress={options.onDismiss}>
-        x
-      </Button>
-    </Box>
-  )
-  return tile(options, item, header)
+function inRows(elements: RenderElement[], perRow: number): RenderElement[][] {
+  const rows: RenderElement[][] = []
+  for (let start = 0; start < elements.length; start += perRow) {
+    rows.push(elements.slice(start, start + perRow))
+  }
+  return rows
 }
 
 export function buildBand(options: BandOptions): RenderElement {
   const { Box, Text } = options.elements
-  const perRow = tilesPerRow(options.bodyColumns)
-  const tiles = options.items.map((item) => itemTile(options, item))
-  if (options.offer !== null) tiles.push(clipboardTile(options, options.offer))
-  const rows: RenderElement[][] = []
-  for (let start = 0; start < tiles.length; start += perRow) {
-    rows.push(tiles.slice(start, start + perRow))
-  }
+  const all = entries(options)
+  const fit = fitBand({
+    labels: all.map((entry) => entry.item.label),
+    bodyColumns: options.bodyColumns,
+    maxRows: options.maxRows,
+    pictures: options.pictures,
+  })
+  const rows =
+    fit.mode === 'tiles'
+      ? inRows(
+          all.map((entry) => tile(options, entry, fit)),
+          fit.perRow,
+        )
+      : inRows(
+          all.map((entry) => listEntry(options, entry, fit)),
+          fit.perRow,
+        )
+  const gap = fit.mode === 'tiles' ? TILE_GAP : LIST_GAP
   return (
     <Box flexDirection="column">
       {rows.map((row, index) => (
-        <Box key={`row:${index}`} flexDirection="row" columnGap={TILE_GAP}>
+        <Box key={`row:${index}`} flexDirection="row" columnGap={gap}>
           {row}
         </Box>
       ))}
-      <Text dimColor wrap="truncate">
-        {HINT}
-      </Text>
+      {fit.hint ? (
+        <Text dimColor wrap="truncate">
+          {HINT}
+        </Text>
+      ) : null}
     </Box>
   )
 }

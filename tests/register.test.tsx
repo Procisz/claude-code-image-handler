@@ -278,7 +278,7 @@ describe('AbovePrompt render', () => {
     const { engine, fire } = setup()
     const items = [1, 2, 3, 4].map((n) => ({ id: `tag:${n}`, kind: 'tag', label: `Image #${n}`, status: 'failed', width: 0, height: 0 }))
     engine.state.set('image-handler/items', items)
-    const narrow = await fire('ui.render:AbovePrompt', renderEvent({ props: { hasSurvey: false, bodyColumns: 30 } }))
+    const narrow = await fire('ui.render:AbovePrompt', renderEvent({ props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 30 } }))
     expect(all(narrow, 'Box').filter((box) => String(box.props.key).startsWith('row:'))).toHaveLength(4)
   })
 
@@ -306,6 +306,39 @@ describe('AbovePrompt render', () => {
     expect(all(await fire('ui.render:AbovePrompt', renderEvent({ viewport: { isFullscreen: true } })), 'Image')).toHaveLength(1)
     expect(all(await fire('ui.render:AbovePrompt', renderEvent({ viewport: { isFullscreen: false } })), 'Image')).toHaveLength(0)
     expect(all(await fire('ui.render:AbovePrompt', renderEvent({ viewport: undefined })), 'Image')).toHaveLength(0)
+  })
+
+  it('draws the full 22 column tile with a 20 wide, 5 row picture box when the row limit is 20', async () => {
+    const { fire } = await withReadyImage({ env: { KITTY_WINDOW_ID: '1' } })
+    const result = await fire('ui.render:AbovePrompt', renderEvent({ props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 80 } }))
+    const tile = all(result, 'Box').find((box) => box.props.key === 'tile:path:/p/cat.ppm')
+    expect(tile?.props.width).toBe(22)
+    expect(all(tile, 'Box').find((box) => box.props.key === 'body:path:/p/cat.ppm')?.props).toMatchObject({ width: 20, height: 5 })
+    expect(all(tile, 'Image')[0]?.props).toMatchObject({ key: 'picture:path:/p/cat.ppm', columns: 10, rows: 5 })
+  })
+
+  it('draws a 16 wide small tile with a 4 row picture when the row limit is 9', async () => {
+    const { fire } = await withReadyImage({ env: { KITTY_WINDOW_ID: '1' } })
+    const result = await fire('ui.render:AbovePrompt', renderEvent({ props: { hasSurvey: false, isWorking: false, maxRows: 9, bodyColumns: 80 } }))
+    const tile = all(result, 'Box').find((box) => box.props.key === 'tile:path:/p/cat.ppm')
+    expect(tile?.props.width).toBe(16)
+    expect(all(tile, 'Box').find((box) => box.props.key === 'body:path:/p/cat.ppm')?.props).toMatchObject({ width: 14, height: 4 })
+    expect(all(tile, 'Image')[0]?.props).toMatchObject({ key: 'picture:path:/p/cat.ppm', columns: 8, rows: 4 })
+    expect(all(tile, 'Text').map((text) => text.children.join(''))).toEqual(['cat.ppm'])
+  })
+
+  it('lists a loaded picture by name with plain open and x buttons when the row limit is 3', async () => {
+    const { fire } = await withReadyImage({ env: { KITTY_WINDOW_ID: '1' } })
+    const result = await fire('ui.render:AbovePrompt', renderEvent({ props: { hasSurvey: false, isWorking: false, maxRows: 3, bodyColumns: 80 } }))
+    expect(all(result, 'Image')).toEqual([])
+    expect(all(result, 'Box').some((box) => String(box.props.key).startsWith('tile:'))).toBe(false)
+    const entry = all(result, 'Box').find((box) => box.props.key === 'entry:path:/p/cat.ppm')
+    expect(entry?.props.width).toBe(34)
+    expect(all(entry, 'Button').map((button) => [button.props.key, button.props.plain])).toEqual([
+      ['open:path:/p/cat.ppm', true],
+      ['remove:path:/p/cat.ppm', true],
+    ])
+    expect(all(result, 'Text').map((text) => text.children.join('')).at(-1)).toBe(HINT)
   })
 
   it('blits the spinner to the request id of the last render', async () => {

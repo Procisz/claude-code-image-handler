@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  LIST_GAP,
+  LIST_MAX_WIDTH,
+  LIST_MIN_WIDTH,
   PICTURE_ROWS,
+  SMALL_PICTURE_ROWS,
+  SMALL_TILE_INNER_WIDTH,
   SPINNER_FRAMES,
   TILE_INNER_WIDTH,
   drawsPictures,
+  fitBand,
   pictureBox,
   readRendererEnv,
   spinnerCells,
@@ -22,6 +28,14 @@ describe('constants', () => {
   it('uses a 20 wide tile and a 5 row picture', () => {
     expect(TILE_INNER_WIDTH).toBe(20)
     expect(PICTURE_ROWS).toBe(5)
+  })
+
+  it('uses 14 wide small tiles, 4 to 2 row small pictures and a 18 to 34 wide list with a 2 column gap', () => {
+    expect(SMALL_TILE_INNER_WIDTH).toBe(14)
+    expect(SMALL_PICTURE_ROWS).toEqual([4, 3, 2])
+    expect(LIST_MIN_WIDTH).toBe(18)
+    expect(LIST_MAX_WIDTH).toBe(34)
+    expect(LIST_GAP).toBe(2)
   })
 
   it('has ten braille spinner frames', () => {
@@ -52,6 +66,170 @@ describe('pictureBox', () => {
 
   it('never goes below one row', () => {
     expect(pictureBox(1000, 1)).toEqual({ columns: 20, rows: 1 })
+  })
+
+  it.for([
+    [2, { columns: 4, rows: 2 }],
+    [3, { columns: 6, rows: 3 }],
+    [4, { columns: 8, rows: 4 }],
+  ])('makes a square picture for a row limit of %i rows', ([maxRows, expected]) => {
+    expect(pictureBox(100, 100, TILE_INNER_WIDTH, maxRows as number)).toEqual(expected)
+  })
+
+  it('makes a wide picture 8 columns by 2 rows for a row limit of 2', () => {
+    expect(pictureBox(200, 100, TILE_INNER_WIDTH, 2)).toEqual({ columns: 8, rows: 2 })
+  })
+
+  it('makes a tall picture 3 columns by 4 rows for a row limit of 4', () => {
+    expect(pictureBox(80, 200, TILE_INNER_WIDTH, 4)).toEqual({ columns: 3, rows: 4 })
+  })
+
+  it('caps a very wide picture at a 14 column inner width and shortens it to 2 rows', () => {
+    expect(pictureBox(400, 100, SMALL_TILE_INNER_WIDTH, 4)).toEqual({ columns: 14, rows: 2 })
+  })
+})
+
+describe('tilesPerRow with a small inner width', () => {
+  it('fits four 16 wide small tiles in 80 columns', () => {
+    expect(tilesPerRow(80, SMALL_TILE_INNER_WIDTH)).toBe(4)
+  })
+
+  it('fits one small tile in 10 columns', () => {
+    expect(tilesPerRow(10, SMALL_TILE_INNER_WIDTH)).toBe(1)
+  })
+})
+
+describe('fitBand', () => {
+  const photo = ['photo.png']
+  const long = ['abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS']
+  const fullTiles = { mode: 'tiles', innerWidth: 20, pictureRows: 5, perRow: 3, wrapNames: true, hint: true }
+  const smallTiles = (pictureRows: number) => ({
+    mode: 'tiles',
+    innerWidth: 14,
+    pictureRows,
+    perRow: 4,
+    wrapNames: false,
+    hint: true,
+  })
+
+  it('keeps full tiles when the row limit is well above their height', () => {
+    expect(fitBand({ labels: photo, bodyColumns: 80, maxRows: 20, pictures: true })).toEqual(fullTiles)
+  })
+
+  it('keeps full tiles when they exactly fit the row limit of 10', () => {
+    expect(fitBand({ labels: photo, bodyColumns: 80, maxRows: 10, pictures: true })).toEqual(fullTiles)
+  })
+
+  it('switches to 4 row small pictures when full tiles are one row short', () => {
+    expect(fitBand({ labels: photo, bodyColumns: 80, maxRows: 9, pictures: true })).toEqual(smallTiles(4))
+  })
+
+  it('switches to 3 row small pictures for a row limit of 8', () => {
+    expect(fitBand({ labels: photo, bodyColumns: 80, maxRows: 8, pictures: true })).toEqual(smallTiles(3))
+  })
+
+  it('switches to 2 row small pictures for a row limit of 7', () => {
+    expect(fitBand({ labels: photo, bodyColumns: 80, maxRows: 7, pictures: true })).toEqual(smallTiles(2))
+  })
+
+  it('falls back to the list when even 2 row small pictures do not fit a row limit of 6', () => {
+    expect(fitBand({ labels: photo, bodyColumns: 80, maxRows: 6, pictures: true })).toEqual({
+      mode: 'list',
+      entryWidth: 34,
+      perRow: 1,
+      hint: true,
+    })
+  })
+
+  it('lays six images in a list of 3 per row, 25 wide, with the hint in 3 rows', () => {
+    const labels = Array.from({ length: 6 }, () => 'photo.png')
+    expect(fitBand({ labels, bodyColumns: 80, maxRows: 3, pictures: true })).toEqual({
+      mode: 'list',
+      entryWidth: 25,
+      perRow: 3,
+      hint: true,
+    })
+  })
+
+  it('drops the hint and packs four 18 wide entries per row when six images have only 2 rows', () => {
+    const labels = Array.from({ length: 6 }, () => 'photo.png')
+    expect(fitBand({ labels, bodyColumns: 80, maxRows: 2, pictures: true })).toEqual({
+      mode: 'list',
+      entryWidth: 18,
+      perRow: 4,
+      hint: false,
+    })
+  })
+
+  it('raises the full tile height for a long label that wraps to three lines', () => {
+    expect(fitBand({ labels: long, bodyColumns: 80, maxRows: 12, pictures: true })).toEqual(fullTiles)
+  })
+
+  it('shrinks a long label to a one line small tile when the wrapped full tile is one row short', () => {
+    expect(fitBand({ labels: long, bodyColumns: 80, maxRows: 11, pictures: true })).toEqual(smallTiles(4))
+  })
+
+  it('goes from full tiles straight to the list when pictures are off', () => {
+    expect(fitBand({ labels: photo, bodyColumns: 80, maxRows: 5, pictures: false })).toMatchObject({
+      mode: 'tiles',
+      innerWidth: 20,
+      wrapNames: true,
+      hint: true,
+    })
+    expect(fitBand({ labels: photo, bodyColumns: 80, maxRows: 4, pictures: false })).toEqual({
+      mode: 'list',
+      entryWidth: 34,
+      perRow: 1,
+      hint: true,
+    })
+  })
+
+  it('takes each tile row as tall as its tallest tile', () => {
+    const labels = ['a', 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS']
+    expect(fitBand({ labels, bodyColumns: 80, maxRows: 7, pictures: false })).toMatchObject({ mode: 'tiles', perRow: 3 })
+    expect(fitBand({ labels, bodyColumns: 80, maxRows: 6, pictures: false })).toMatchObject({ mode: 'list' })
+  })
+
+  it('lists one image with no hint for a row limit of 0', () => {
+    expect(fitBand({ labels: photo, bodyColumns: 80, maxRows: 0, pictures: true })).toEqual({
+      mode: 'list',
+      entryWidth: 34,
+      perRow: 1,
+      hint: false,
+    })
+  })
+
+  it('lists one image with no hint for a row limit of 1', () => {
+    expect(fitBand({ labels: photo, bodyColumns: 80, maxRows: 1, pictures: true })).toEqual({
+      mode: 'list',
+      entryWidth: 34,
+      perRow: 1,
+      hint: false,
+    })
+  })
+
+  it('lists one image one entry per row in a narrow body of 10 columns', () => {
+    expect(fitBand({ labels: photo, bodyColumns: 10, maxRows: 3, pictures: true })).toEqual({
+      mode: 'list',
+      entryWidth: 10,
+      perRow: 1,
+      hint: true,
+    })
+  })
+
+  it('keeps full tiles one per row in a narrow body of 10 columns when the rows fit', () => {
+    expect(fitBand({ labels: photo, bodyColumns: 10, maxRows: 20, pictures: true })).toEqual({
+      mode: 'tiles',
+      innerWidth: 16,
+      pictureRows: 5,
+      perRow: 1,
+      wrapNames: true,
+      hint: true,
+    })
+  })
+
+  it('returns full tiles with only the hint when there are no labels, even with no room', () => {
+    expect(fitBand({ labels: [], bodyColumns: 80, maxRows: 0, pictures: true })).toEqual(fullTiles)
   })
 })
 

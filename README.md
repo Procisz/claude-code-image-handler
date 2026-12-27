@@ -4,8 +4,8 @@ A Claude Code mod that shows a preview tile above the prompt for every image you
 
 - One tile per image, many at once (25 drops give 25 previews).
 - A spinner on each tile while its preview is made.
-- The full file name under the preview, wrapped onto 2 or 3 lines. Nothing is cut.
-- Sharp previews: tiles 20x5 cells, made from 320 px thumbnails, downscaled by area averaging.
+- The full file name under the preview, wrapped onto 2 or 3 lines. Nothing is cut in full tiles; with less room the tiles shrink or turn into a compact list.
+- Sharp previews: full tiles are 20x5 cells, made from 320 px thumbnails, downscaled by area averaging.
 - An `open` button at the top left of each tile opens the full image in the system viewer.
 - A delete button at the top right of each tile.
 - In terminals that draw pictures, a tile says `No preview` when the file cannot be read.
@@ -116,9 +116,13 @@ On Linux, `wl-paste` is tried first when `WAYLAND_DISPLAY` is set, otherwise `xc
 
 ## Pictures and names
 
-In terminals that draw pictures (kitty, Ghostty, and iTerm2 3.5 or later in the fullscreen layout) the tile shows the picture. The picture is centered in a fixed 20x5 cell box.
+The tiles use the room above the prompt. There are three layouts, and the mod picks the first one that fits:
 
-In other terminals (Terminal.app, tmux, screen) the tile shows no picture. It is a small tile with its buttons (`open` and `x`, or `Add` and `x`) and the full file name, wrapped onto 2 or 3 lines. Nothing is cut.
+- Full tiles, when there is room. In terminals that draw pictures (kitty, Ghostty, and iTerm2 3.5 or later in the fullscreen layout) the tile shows the picture, centered in a fixed 20x5 cell box. In other terminals (Terminal.app, tmux, screen) the tile shows no picture: its buttons (`open` and `x`, or `Add` and `x`) and the full file name, wrapped onto 2 or 3 lines. Nothing is cut.
+- Smaller picture tiles, when the full tiles do not fit. Only in terminals that draw pictures. A tile is 14 cells wide, its picture is 4, 3 or 2 rows high, and the file name stays on one line, cut in the middle when long.
+- Compact list, when even the smaller tiles do not fit, and in other terminals when the full tiles do not fit. Each entry shows the name, `open` and `x` (or `Add` and `x` for the clipboard picture), with no picture. A long name is cut in the middle, and several entries sit in one row.
+
+The hint line (`ctrl+x tab: focus previews, ...`) is dropped when the list leaves no row for it. A list that still does not fit scrolls.
 
 To force one, set `CLAUDE_IMAGE_HANDLER_RENDERER` to `image` (always show the picture) or `blocks` (always show the name-only tile).
 

@@ -55,6 +55,7 @@ export const register: Register = (on, options) => {
       thumbs: memory.thumbs,
       frame: memory.frame,
       bodyColumns: e.props.bodyColumns,
+      maxRows: e.props.maxRows,
       pictures: pictures(memory, e.viewport?.isFullscreen === true),
       offer,
       onRemove: (id) => {

@@ -50,6 +50,7 @@ function options(overrides: Partial<BandOptions> = {}): BandOptions {
     thumbs: new Map(),
     frame: 0,
     bodyColumns: 80,
+    maxRows: 1000,
     pictures: false,
     offer: null,
     onRemove: vi.fn(),
@@ -308,5 +309,146 @@ describe('buildBand name-only tile with pictures off', () => {
     const band = buildBand(options({ items: [item('a', 'ready', label)], thumbs: new Map([['a', thumb()]]), pictures: true }))
     const names = tileOf(band, 'a').children.slice(2)
     expect(names.map((text) => text.children.join(''))).toEqual(['abcdefghijklmnopqrst', 'uvw'])
+  })
+})
+
+describe('buildBand small picture tiles', () => {
+  it('draws a 16 wide tile whose 14 wide body holds a picture of at most 4 rows when the row limit is 9', () => {
+    const band = buildBand(
+      options({
+        items: [item('a', 'ready', 'wide.png', 400, 100)],
+        thumbs: new Map([['a', thumb(8, 2)]]),
+        pictures: true,
+        maxRows: 9,
+      }),
+    ) as unknown as Node
+    const tile = tileOf(band, 'a')
+    expect(tile.props).toMatchObject({ width: 16, borderStyle: 'round' })
+    expect(tile.children.map((child) => child.type)).toEqual(['Box', 'Box', 'Text'])
+    expect(tile.children[1].props).toMatchObject({ width: 14, height: 4, alignItems: 'center', justifyContent: 'center' })
+    const [image] = all(tile, 'Image')
+    expect(image?.props).toMatchObject({ key: 'picture:a', columns: 14, rows: 2, alt: 'Preview of wide.png' })
+    expect(band.children.at(-1)?.children).toEqual([HINT])
+  })
+
+  it('keeps the same open and remove buttons as full tiles, without the plain flag', () => {
+    const band = buildBand(options({ items: [item('a', 'failed', 'wide.png')], pictures: true, maxRows: 9 })) as unknown as Node
+    const [open, remove] = tileOf(band, 'a').children[0].children
+    expect(open.props).toMatchObject({ key: 'open:a', label: 'Open wide.png' })
+    expect(open.props.plain).toBeUndefined()
+    expect(open.children).toEqual(['open'])
+    expect(remove.props).toMatchObject({ key: 'remove:a', label: 'Remove wide.png' })
+    expect(remove.props.plain).toBeUndefined()
+    expect(remove.children).toEqual(['x'])
+  })
+
+  it('shows a long name on one line cut in the middle instead of wrapping it', () => {
+    const label = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS'
+    const band = buildBand(options({ items: [item('a', 'failed', label)], pictures: true, maxRows: 9 })) as unknown as Node
+    const names = tileOf(band, 'a').children.slice(2)
+    expect(names).toHaveLength(1)
+    expect(names[0]?.type).toBe('Text')
+    expect(names[0]?.props).toMatchObject({ key: 'name:a:0', wrap: 'truncate-middle' })
+    expect(names[0]?.children).toEqual([label])
+  })
+
+  it('keeps the No preview text in a small tile of a failed item', () => {
+    const band = buildBand(options({ items: [item('a', 'failed', 'wide.png')], pictures: true, maxRows: 9 })) as unknown as Node
+    expect(textsOf(tileOf(band, 'a'))).toContain('No preview')
+    expect(all(tileOf(band, 'a'), 'Image')).toEqual([])
+  })
+
+  it('shows the name line under the header in a full tile with pictures off at a row limit of 5', () => {
+    const band = buildBand(options({ items: [item('a', 'failed', 'wide.png')], maxRows: 5 })) as unknown as Node
+    expect(tileOf(band, 'a').children.map((child) => child.type)).toEqual(['Box', 'Text'])
+    expect(band.children.at(-1)?.children).toEqual([HINT])
+  })
+})
+
+describe('buildBand list mode', () => {
+  it('lists a file with its name and plain open and x buttons when pictures are off and the row limit is 4', () => {
+    const band = buildBand(options({ items: [item('a', 'failed', 'photo.png')], maxRows: 4 })) as unknown as Node
+    expect(all(band, 'Box').some((box) => String(box.props.key).startsWith('tile:'))).toBe(false)
+    expect(band.children.map((child) => child.type)).toEqual(['Box', 'Text'])
+    const row = band.children[0] as Node
+    expect(row.props).toMatchObject({ key: 'row:0', flexDirection: 'row', columnGap: 2 })
+    const entry = row.children[0] as Node
+    expect(entry.props).toMatchObject({ key: 'entry:a', flexDirection: 'row', columnGap: 1, width: 34 })
+    expect(entry.children.map((child: Node) => child.type)).toEqual(['Box', 'Button', 'Button'])
+    const name = entry.children[0].children[0] as Node
+    expect(name.type).toBe('Text')
+    expect(name.props.wrap).toBe('truncate-middle')
+    expect(name.children).toEqual(['photo.png'])
+    const [open, remove] = entry.children.slice(1) as Node[]
+    expect(open?.props).toMatchObject({ key: 'open:a', label: 'Open photo.png', plain: true })
+    expect(open?.children).toEqual(['open'])
+    expect(remove?.props).toMatchObject({ key: 'remove:a', label: 'Remove photo.png', plain: true })
+    expect(remove?.children).toEqual(['x'])
+  })
+
+  it('calls onOpen and onRemove with the item id from the list buttons', () => {
+    const onOpen = vi.fn()
+    const onRemove = vi.fn()
+    const band = buildBand(options({ items: [item('a', 'failed')], maxRows: 4, onOpen, onRemove })) as unknown as Node
+    const [open, remove] = (band.children[0] as Node).children[0]!.children.slice(1) as Node[]
+    open?.props.onPress()
+    remove?.props.onPress()
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(onOpen).toHaveBeenCalledWith('a')
+    expect(onRemove).toHaveBeenCalledTimes(1)
+    expect(onRemove).toHaveBeenCalledWith('a')
+  })
+
+  it('packs six entries 18 wide into two rows of four with no hint at a row limit of 2', () => {
+    const items = Array.from({ length: 6 }, (_unused, index) => item(`i${index + 1}`, 'failed', `photo${index + 1}.png`))
+    const band = buildBand(options({ items, maxRows: 2 })) as unknown as Node
+    const rows = band.children.filter((child) => child.type === 'Box') as Node[]
+    expect(rows.map((row) => row.props.key)).toEqual(['row:0', 'row:1'])
+    expect(rows.map((row) => row.children.map((entry: Node) => entry.props.key))).toEqual([
+      ['entry:i1', 'entry:i2', 'entry:i3', 'entry:i4'],
+      ['entry:i5', 'entry:i6'],
+    ])
+    expect(all(band, 'Box').filter((box) => String(box.props.key).startsWith('entry:')).every((entry) => entry.props.width === 18)).toBe(true)
+    expect(textsOf(band)).not.toContain(HINT)
+  })
+
+  it('keeps the hint under a list of six entries that still has room for it at a row limit of 3', () => {
+    const items = Array.from({ length: 6 }, (_unused, index) => item(`i${index + 1}`, 'failed', `photo${index + 1}.png`))
+    const band = buildBand(options({ items, maxRows: 3 })) as unknown as Node
+    const rows = band.children.filter((child) => child.type === 'Box') as Node[]
+    expect(rows.map((row) => row.children.length)).toEqual([3, 3])
+    expect(all(band, 'Box').filter((box) => String(box.props.key).startsWith('entry:')).every((entry) => entry.props.width === 25)).toBe(true)
+    expect(band.children.at(-1)?.children).toEqual([HINT])
+  })
+
+  it('lists the clipboard entry last with plain Add and dismiss buttons wired to the callbacks', () => {
+    const onAdd = vi.fn()
+    const onDismiss = vi.fn()
+    const band = buildBand(
+      options({ items: [item('a', 'failed')], offer: { status: 'loading', width: 0, height: 0 }, maxRows: 4, onAdd, onDismiss }),
+    ) as unknown as Node
+    const rows = band.children.filter((child) => child.type === 'Box') as Node[]
+    expect(rows.map((row) => row.children[0].props.key)).toEqual(['entry:a', 'entry:clipboard'])
+    const entry = rows[1]?.children[0] as Node
+    expect(textsOf(entry)).toEqual(['Clipboard picture'])
+    const [add, dismiss] = entry.children.slice(1) as Node[]
+    expect(add?.props).toMatchObject({ key: 'add:clipboard', label: 'Add clipboard picture', variant: 'primary', plain: true })
+    expect(add?.children).toEqual(['Add'])
+    expect(dismiss?.props).toMatchObject({ key: 'dismiss:clipboard', label: 'Dismiss clipboard picture', plain: true })
+    expect(dismiss?.children).toEqual(['x'])
+    add?.props.onPress()
+    dismiss?.props.onPress()
+    expect(onAdd).toHaveBeenCalledTimes(1)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
+  it('draws no picture, spinner, Loading or No preview for any status', () => {
+    const items = [item('l', 'loading'), item('r', 'ready'), item('f', 'failed')]
+    const band = buildBand(options({ items, thumbs: new Map([['r', thumb()]]), pictures: true, maxRows: 2 })) as unknown as Node
+    expect(all(band, 'Image')).toEqual([])
+    expect(all(band, 'Raster')).toEqual([])
+    expect(textsOf(band)).not.toContain('Loading')
+    expect(textsOf(band)).not.toContain('No preview')
+    expect(all(band, 'Box').some((box) => String(box.props.key).startsWith('body:'))).toBe(false)
   })
 })
