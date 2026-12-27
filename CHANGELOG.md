@@ -20,6 +20,7 @@
 ### Fixed
 
 - The first screenshot pasted from the clipboard no longer ends as `No preview` when Claude Code writes its cache file or folder a moment after the `[Image #1]` tag; failed loads are retried for 3 seconds.
+- Previews stay visible with many images or a long prompt: tiles shrink to smaller picture tiles, then to a compact list.
 
 ## [0.1.0]
 
